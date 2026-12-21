@@ -1,4 +1,4 @@
--- Aether Hub | Creado por: n0xV1rus (MM2 - Probabilidades de Roles + Anti-Ban + Discord Panel)
+-- Aether Hub | Creado por: n0xV1rus (MM2 - Server Hop Real, Fake Ban UI, Ghost Clone 0.5, Clean Teleport)
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
@@ -7,6 +7,7 @@ local ContentProvider = game:GetService("ContentProvider")
 local Lighting = game:GetService("Lighting")
 local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
+local HttpService = game:GetService("HttpService")
 local GuiService = game:GetService("GuiService")
 
 local player = Players.LocalPlayer
@@ -15,19 +16,21 @@ local camera = workspace.CurrentCamera
 
 local SPLASH_ASSET_ID = 70613974234768
 local DISCORD_INVITE_LINK = "https://discord.gg/RccwDkAeX"
+local RAW_SCRIPT_URL = "https://raw.githubusercontent.com/neoncubic2-eng/AetherHubmm2.lua/refs/heads/main/AetherHub.lua"
 
 local existingGui = playerGui:FindFirstChild("AetherHub_n0xV1rus")
 if existingGui then
 	existingGui:Destroy()
 end
 
--- Estados
+-- Estados (siempre inician apagados salvo Anti-Ban)
 local menuOpen = false
 local flying = false
 local noclip = false
 local speedActive = false
 local jumpActive = false
 local invisibleActive = false
+local ghostGuardActive = false
 
 local killAuraActive = false
 local flingMurderActive = false
@@ -43,6 +46,7 @@ local autoCoinsActive = false
 local fullbrightActive = false
 local antiAfkActive = false
 local antiBanActive = true
+local hopInProgress = false
 
 local flySpeed = 60
 local customSpeed = 50
@@ -102,6 +106,82 @@ local function copyToClipboard(text)
 	end
 	return false
 end
+
+local function queueCleanReloadOnTeleport()
+	local queueFn = rawget(_G, "queue_on_teleport") or rawget(_G, "queueteleport")
+	if type(queueFn) ~= "function" and type(queue_on_teleport) == "function" then
+		queueFn = queue_on_teleport
+	end
+	if type(queueFn) == "function" then
+		pcall(queueFn, string.format([[
+			task.spawn(function()
+				if not game:IsLoaded() then game.Loaded:Wait() end
+				task.wait(1.5)
+				local ok, code = pcall(function()
+					return game:HttpGet("%s?hop=" .. tostring(os.clock()))
+				end)
+				if ok and type(code) == "string" and #code > 0 then
+					local fn = loadstring(code)
+					if fn then fn() end
+				end
+			end)
+		]], RAW_SCRIPT_URL))
+	end
+end
+
+-- Pantalla simulada de baneo (solo cuando Anti-Ban está OFF al hacer Server Hop)
+local banOverlay = Instance.new("Frame")
+banOverlay.Size = UDim2.fromScale(1, 1)
+banOverlay.BackgroundColor3 = Color3.fromRGB(12, 12, 15)
+banOverlay.BorderSizePixel = 0
+banOverlay.Visible = false
+banOverlay.ZIndex = 300
+banOverlay.Parent = screenGui
+
+local banCard = Instance.new("Frame")
+banCard.AnchorPoint = Vector2.new(0.5, 0.5)
+banCard.Position = UDim2.fromScale(0.5, 0.5)
+banCard.Size = UDim2.new(0, 420, 0, 220)
+banCard.BackgroundColor3 = Color3.fromRGB(24, 25, 32)
+banCard.Parent = banOverlay
+Instance.new("UICorner", banCard).CornerRadius = UDim.new(0, 12)
+
+local banTitle = Instance.new("TextLabel")
+banTitle.Size = UDim2.new(1, -24, 0, 44)
+banTitle.Position = UDim2.new(0, 12, 0, 14)
+banTitle.BackgroundTransparency = 1
+banTitle.Text = "Disconnected from Experience"
+banTitle.TextColor3 = Color3.fromRGB(240, 70, 85)
+banTitle.Font = Enum.Font.GothamBlack
+banTitle.TextSize = 20
+banTitle.Parent = banCard
+
+local banDesc = Instance.new("TextLabel")
+banDesc.Size = UDim2.new(1, -28, 0, 96)
+banDesc.Position = UDim2.new(0, 14, 0, 62)
+banDesc.BackgroundTransparency = 1
+banDesc.Text = "You have been banned from this experience.\nAnti-Ban was disabled during Server Hop.\nReason: Security flag (Local simulation)."
+banDesc.TextColor3 = Color3.fromRGB(225, 228, 240)
+banDesc.Font = Enum.Font.GothamSemibold
+banDesc.TextSize = 13
+banDesc.TextWrapped = true
+banDesc.Parent = banCard
+
+local banDismissBtn = Instance.new("TextButton")
+banDismissBtn.Size = UDim2.new(0, 160, 0, 34)
+banDismissBtn.AnchorPoint = Vector2.new(0.5, 0)
+banDismissBtn.Position = UDim2.new(0.5, 0, 1, -48)
+banDismissBtn.BackgroundColor3 = Color3.fromRGB(76, 30, 224)
+banDismissBtn.Text = "Cerrar aviso"
+banDismissBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+banDismissBtn.Font = Enum.Font.GothamBold
+banDismissBtn.TextSize = 12
+banDismissBtn.Parent = banCard
+Instance.new("UICorner", banDismissBtn).CornerRadius = UDim.new(0, 8)
+
+banDismissBtn.MouseButton1Click:Connect(function()
+	banOverlay.Visible = false
+end)
 
 -- 0. SPLASH (5s)
 local splashFrame = Instance.new("Frame")
@@ -217,11 +297,11 @@ openMenuBtn.TextSize = 13
 openMenuBtn.TextXAlignment = Enum.TextXAlignment.Left
 openMenuBtn.Parent = floatBar
 
--- Toast de notificación
+-- Toast
 local toastLabel = Instance.new("TextLabel")
 toastLabel.AnchorPoint = Vector2.new(0.5, 0)
 toastLabel.Position = UDim2.new(0.5, 0, 0.04, 0)
-toastLabel.Size = UDim2.new(0, 260, 0, 34)
+toastLabel.Size = UDim2.new(0, 280, 0, 34)
 toastLabel.BackgroundColor3 = Color3.fromRGB(22, 24, 34)
 toastLabel.Text = ""
 toastLabel.TextColor3 = Color3.fromRGB(80, 235, 130)
@@ -269,7 +349,7 @@ mainStroke.Color = Color3.fromRGB(125, 65, 255)
 mainStroke.Thickness = 2
 mainStroke.Parent = mainFrame
 
--- Panel izquierdo (imagen + Discord server + Copy link + estado + restaurar)
+-- Panel izquierdo
 local leftPanel = Instance.new("Frame")
 leftPanel.Size = UDim2.new(0, 198, 1, -16)
 leftPanel.Position = UDim2.new(0, 8, 0, 8)
@@ -543,9 +623,10 @@ local flyToggle, flyKnob = addSwitch(playerPage, "VOLAR (FLY)", nil, 1)
 local noclipToggle, noclipKnob = addSwitch(playerPage, "NOCLIP (ATRAVESAR)", nil, 2)
 local speedToggle, speedKnob, speedBox = addSwitch(playerPage, "VELOCIDAD", customSpeed, 3)
 local jumpToggle, jumpKnob, jumpBox = addSwitch(playerPage, "SALTO", customJump, 4)
-local invisToggle, invisKnob = addSwitch(playerPage, "INVISIBLE (FIX)", nil, 5)
-local btnTpGunReturn = addButton(playerPage, "TP al Arma y Volver (Auto)", Color3.fromRGB(36, 98, 210), 6)
-local btnTpLobby = addButton(playerPage, "TP al Lobby / Spawn", Color3.fromRGB(48, 138, 88), 7)
+local invisToggle, invisKnob = addSwitch(playerPage, "INVISIBLE (CLON 0.5 + ABAJO)", nil, 5)
+local ghostGuardToggle, ghostGuardKnob = addSwitch(playerPage, "GUARDIA ANTI-MUERTE (LOCAL)", nil, 6)
+local btnTpGunReturn = addButton(playerPage, "TP al Arma y Volver (Auto)", Color3.fromRGB(36, 98, 210), 7)
+local btnTpLobby = addButton(playerPage, "TP al Lobby / Spawn", Color3.fromRGB(48, 138, 88), 8)
 
 -- COMBATE
 local autoShotToggle, autoShotKnob = addSwitch(combatPage, "AUTO SHOT (SI TIENES ARMA)", nil, 1)
@@ -606,7 +687,7 @@ applyImageWithFallback(splashImage, SPLASH_ASSET_ID, splashFallback)
 applyImageWithFallback(artImage, SPLASH_ASSET_ID, artFallback)
 setSwitchVisual(antiBanToggle, antiBanKnob, antiBanActive)
 
--- Copiar link de Discord
+-- Discord copy
 copyLinkBtn.MouseButton1Click:Connect(function()
 	local copied = copyToClipboard(DISCORD_INVITE_LINK)
 	if copied then
@@ -626,7 +707,7 @@ copyLinkBtn.MouseButton1Click:Connect(function()
 	end)
 end)
 
--- Animaciones
+-- Animaciones menú
 local function openMenuAnim()
 	menuOpen = true
 	mainFrame.Visible = true
@@ -653,35 +734,140 @@ openMenuBtn.MouseButton1Click:Connect(function()
 end)
 minBtn.MouseButton1Click:Connect(closeMenuAnim)
 
--- Cálculo de probabilidades
-local function getRoleChances()
-	local count = math.max(#Players:GetPlayers(), 1)
-	local murderPct = math.clamp((1 / count) * 100, 1, 100)
-	local sheriffPct = math.clamp((1 / count) * 100, 1, 100)
+-- Clon fantasma local (0.5 transparencia) + cuerpo abajo del mapa
+local ghostClone = nil
+local savedSurfaceCf = nil
 
-	local ls = player:FindFirstChild("leaderstats")
-	if ls then
-		for _, stat in ipairs(ls:GetChildren()) do
-			local lower = string.lower(stat.Name)
-			local num = tonumber(tostring(stat.Value):gsub("%%", ""))
-			if num then
-				if string.find(lower, "murder", 1, true) and string.find(lower, "chance", 1, true) then
-					murderPct = math.clamp(num, 0, 100)
-				elseif string.find(lower, "sheriff", 1, true) and string.find(lower, "chance", 1, true) then
-					sheriffPct = math.clamp(num, 0, 100)
+local function destroyGhostClone()
+	if ghostClone and ghostClone.Parent then
+		ghostClone:Destroy()
+	end
+	ghostClone = nil
+end
+
+local function createGhostClone(char)
+	destroyGhostClone()
+	if not char then return end
+	local ok, clone = pcall(function()
+		char.Archivable = true
+		return char:Clone()
+	end)
+	if not ok or not clone then return end
+	clone.Name = "Aether_GhostClone_Local"
+	for _, obj in ipairs(clone:GetDescendants()) do
+		if obj:IsA("Script") or obj:IsA("LocalScript") or obj:IsA("BillboardGui") then
+			obj:Destroy()
+		elseif obj:IsA("BasePart") then
+			obj.Anchored = true
+			obj.CanCollide = false
+			obj.Transparency = (obj.Name == "HumanoidRootPart") and 1 or 0.5
+			obj.LocalTransparencyModifier = 0
+		elseif obj:IsA("Decal") or obj:IsA("Texture") then
+			obj.Transparency = 0.5
+		end
+	end
+	clone.Parent = workspace
+	ghostClone = clone
+end
+
+local function setInvisibleGhostMode(state)
+	invisibleActive = state
+	setSwitchVisual(invisToggle, invisKnob, state)
+	local char = player.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not char or not hrp then
+		destroyGhostClone()
+		return
+	end
+
+	if state then
+		savedSurfaceCf = hrp.CFrame
+		createGhostClone(char)
+		for _, obj in ipairs(char:GetDescendants()) do
+			if obj:IsA("BasePart") then
+				obj.LocalTransparencyModifier = 1
+			end
+		end
+		local underCf = CFrame.new(hrp.Position.X, -140, hrp.Position.Z)
+		hrp.CFrame = underCf
+		if ghostClone and ghostClone.PrimaryPart then
+			ghostClone:SetPrimaryPartCFrame(savedSurfaceCf)
+		elseif ghostClone then
+			local gHrp = ghostClone:FindFirstChild("HumanoidRootPart")
+			if gHrp then gHrp.CFrame = savedSurfaceCf end
+		end
+	else
+		destroyGhostClone()
+		if savedSurfaceCf and hrp.Parent then
+			hrp.CFrame = savedSurfaceCf + Vector3.new(0, 3, 0)
+		end
+		for _, obj in ipairs(char:GetDescendants()) do
+			if obj:IsA("BasePart") then
+				obj.LocalTransparencyModifier = (obj.Name == "HumanoidRootPart") and 1 or 0
+			end
+		end
+	end
+end
+
+-- Server Hop real usando API pública de servidores (con respaldo)
+local function performServerHop()
+	if hopInProgress then return end
+	hopInProgress = true
+
+	if not antiBanActive then
+		banOverlay.Visible = true
+		hopInProgress = false
+		return
+	end
+
+	queueCleanReloadOnTeleport()
+	showToast("Buscando otro servidor...", false)
+
+	local targetJobId = nil
+	local url = string.format("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100", game.PlaceId)
+	local okHttp, body = pcall(function()
+		return game:HttpGet(url)
+	end)
+	if okHttp and type(body) == "string" then
+		local okJson, decoded = pcall(function()
+			return HttpService:JSONDecode(body)
+		end)
+		if okJson and decoded and type(decoded.data) == "table" then
+			for _, srv in ipairs(decoded.data) do
+				if type(srv) == "table" and srv.id ~= game.JobId and (tonumber(srv.playing) or 0) < (tonumber(srv.maxPlayers) or 20) then
+					targetJobId = srv.id
+					break
 				end
 			end
 		end
 	end
 
+	if targetJobId then
+		pcall(function()
+			TeleportService:TeleportToPlaceInstance(game.PlaceId, targetJobId, player)
+		end)
+	else
+		pcall(function()
+			TeleportService:Teleport(game.PlaceId, player)
+		end)
+	end
+
+	task.delay(5, function()
+		hopInProgress = false
+	end)
+end
+
+-- Probabilidades
+local function getRoleChances()
+	local count = math.max(#Players:GetPlayers(), 1)
+	local murderPct = math.clamp((1 / count) * 100, 1, 100)
+	local sheriffPct = math.clamp((1 / count) * 100, 1, 100)
 	local innocentPct = math.clamp(100 - math.min(murderPct + sheriffPct, 99), 0, 100)
 	return murderPct, sheriffPct, innocentPct
 end
 
--- Utilidades MM2
 local function findGunTool(plr)
-	local containers = { plr:FindFirstChildOfClass("Backpack"), plr.Character }
-	for _, c in ipairs(containers) do
+	for _, c in ipairs({ plr:FindFirstChildOfClass("Backpack"), plr.Character }) do
 		if c then
 			for _, item in ipairs(c:GetChildren()) do
 				if item:IsA("Tool") then
@@ -697,8 +883,7 @@ local function findGunTool(plr)
 end
 
 local function hasKnifeTool(plr)
-	local containers = { plr:FindFirstChildOfClass("Backpack"), plr.Character }
-	for _, c in ipairs(containers) do
+	for _, c in ipairs({ plr:FindFirstChildOfClass("Backpack"), plr.Character }) do
 		if c then
 			for _, item in ipairs(c:GetChildren()) do
 				if item:IsA("Tool") then
@@ -779,13 +964,8 @@ local function updateStatusAndEsp()
 					lbl.Parent = tag
 				end
 				local lbl = tag:FindFirstChild("Label")
-				if lbl then
-					lbl.Text = plr.Name .. " [" .. role .. "]"
-					lbl.TextColor3 = color
-				end
-			elseif tag then
-				tag:Destroy()
-			end
+				if lbl then lbl.Text = plr.Name .. " [" .. role .. "]" lbl.TextColor3 = color end
+			elseif tag then tag:Destroy() end
 		end
 	end
 
@@ -799,38 +979,7 @@ local function updateStatusAndEsp()
 	btnInnocentChance.Text = string.format("Innocent: %.1f%% probabilidad", iPct)
 end
 
--- Invisible
-local function setInvisible(state)
-	invisibleActive = state
-	setSwitchVisual(invisToggle, invisKnob, state)
-	local char = player.Character
-	if not char then return end
-	for _, obj in ipairs(char:GetDescendants()) do
-		if obj:IsA("BasePart") then
-			if obj.Name == "HumanoidRootPart" then
-				obj.LocalTransparencyModifier = 1
-			else
-				obj.LocalTransparencyModifier = state and 1 or 0
-				if obj:FindFirstChild("Aether_OrigTrans") == nil then
-					local nv = Instance.new("NumberValue")
-					nv.Name = "Aether_OrigTrans"
-					nv.Value = obj.Transparency
-					nv.Parent = obj
-				end
-				local orig = obj:FindFirstChild("Aether_OrigTrans")
-				if state then obj.Transparency = 1 elseif orig then obj.Transparency = orig.Value end
-			end
-		elseif obj:IsA("Decal") or obj:IsA("Texture") then
-			obj.Transparency = state and 1 or 0
-		elseif obj:IsA("BillboardGui") then
-			obj.Enabled = not state
-		end
-	end
-	local hum = char:FindFirstChildOfClass("Humanoid")
-	if hum then hum.DisplayDistanceType = state and Enum.HumanoidDisplayDistanceType.None or Enum.HumanoidDisplayDistanceType.Viewer end
-end
-
--- TP al arma y regreso
+-- TP arma + volver
 local function tpGunAndReturn()
 	if gunReturnBusy then return end
 	local char = player.Character
@@ -869,10 +1018,6 @@ local function flingMurderOnce()
 			local targetHrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
 			if targetHrp then
 				local oldCf = myHrp.CFrame
-				local oldCollide = {}
-				for _, p in ipairs(myChar:GetDescendants()) do
-					if p:IsA("BasePart") then oldCollide[p] = p.CanCollide p.CanCollide = true end
-				end
 				for _ = 1, 6 do
 					if not targetHrp.Parent or not myHrp.Parent then break end
 					myHrp.CFrame = targetHrp.CFrame * CFrame.new(0, 0, -1.2)
@@ -884,7 +1029,6 @@ local function flingMurderOnce()
 				myHrp.AssemblyAngularVelocity = Vector3.zero
 				myHrp.AssemblyLinearVelocity = Vector3.zero
 				myHrp.CFrame = oldCf
-				for p, c in pairs(oldCollide) do if p and p.Parent then p.CanCollide = c end end
 				break
 			end
 		end
@@ -915,7 +1059,6 @@ local function runAutoShot()
 	pcall(function() gun:Activate() end)
 end
 
--- Traer todos enfrente (local)
 local function updateBringFront()
 	if not bringFrontActive then return end
 	local myHrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
@@ -1009,17 +1152,17 @@ local function setFullbright(state)
 end
 
 local function restoreAll()
-	flying, noclip, speedActive, jumpActive, invisibleActive = false, false, false, false, false
+	flying, noclip, speedActive, jumpActive, invisibleActive, ghostGuardActive = false, false, false, false, false, false
 	killAuraActive, flingMurderActive, autoShotActive, bringFrontActive = false, false, false, false
 	espActive, tracersActive, spectateActive, autoCoinsActive, antiAfkActive = false, false, false, false, false
 	for _, pair in ipairs({
 		{flyToggle, flyKnob}, {noclipToggle, noclipKnob}, {speedToggle, speedKnob}, {jumpToggle, jumpKnob},
-		{invisToggle, invisKnob}, {autoShotToggle, autoShotKnob}, {killAuraToggle, killAuraKnob},
-		{flingMurderToggle, flingMurderKnob}, {bringFrontToggle, bringFrontKnob},
+		{invisToggle, invisKnob}, {ghostGuardToggle, ghostGuardKnob}, {autoShotToggle, autoShotKnob},
+		{killAuraToggle, killAuraKnob}, {flingMurderToggle, flingMurderKnob}, {bringFrontToggle, bringFrontKnob},
 		{espToggle, espKnob}, {tracersToggle, tracersKnob}, {spectateToggle, spectateKnob},
 		{coinsToggle, coinsKnob}, {antiAfkToggle, antiAfkKnob}
 	}) do setSwitchVisual(pair[1], pair[2], false) end
-	setInvisible(false)
+	setInvisibleGhostMode(false)
 	setFullbright(false)
 	clearAllEsp()
 	clearFlyForces()
@@ -1046,7 +1189,11 @@ speedToggle.MouseButton1Click:Connect(function() speedActive = not speedActive s
 speedBox.FocusLost:Connect(function() if speedActive then applySpeed() end end)
 jumpToggle.MouseButton1Click:Connect(function() jumpActive = not jumpActive setSwitchVisual(jumpToggle, jumpKnob, jumpActive) applyJump() end)
 jumpBox.FocusLost:Connect(function() if jumpActive then applyJump() end end)
-invisToggle.MouseButton1Click:Connect(function() setInvisible(not invisibleActive) end)
+invisToggle.MouseButton1Click:Connect(function() setInvisibleGhostMode(not invisibleActive) end)
+ghostGuardToggle.MouseButton1Click:Connect(function()
+	ghostGuardActive = not ghostGuardActive
+	setSwitchVisual(ghostGuardToggle, ghostGuardKnob, ghostGuardActive)
+end)
 btnTpGunReturn.MouseButton1Click:Connect(tpGunAndReturn)
 btnTpLobby.MouseButton1Click:Connect(function()
 	local sp = workspace:FindFirstChildOfClass("SpawnLocation")
@@ -1093,14 +1240,18 @@ fullbrightToggle.MouseButton1Click:Connect(function() setFullbright(not fullbrig
 antiAfkToggle.MouseButton1Click:Connect(function() antiAfkActive = not antiAfkActive setSwitchVisual(antiAfkToggle, antiAfkKnob, antiAfkActive) end)
 
 antiBanToggle.MouseButton1Click:Connect(function() antiBanActive = not antiBanActive setSwitchVisual(antiBanToggle, antiBanKnob, antiBanActive) updateStatusAndEsp() end)
-btnRejoin.MouseButton1Click:Connect(function() pcall(function() TeleportService:Teleport(game.PlaceId, player) end) end)
-btnServerHop.MouseButton1Click:Connect(function() pcall(function() TeleportService:Teleport(game.PlaceId, player) end) end)
+btnRejoin.MouseButton1Click:Connect(function()
+	queueCleanReloadOnTeleport()
+	pcall(function() TeleportService:Teleport(game.PlaceId, player) end)
+end)
+btnServerHop.MouseButton1Click:Connect(performServerHop)
 btnPanicStop.MouseButton1Click:Connect(restoreAll)
 presetBtn.MouseButton1Click:Connect(restoreAll)
 
 local errorConn = GuiService.ErrorMessageChanged:Connect(function(msg)
 	if not antiBanActive then return end
 	if type(msg) == "string" and (string.find(string.lower(msg), "kick", 1, true) or string.find(string.lower(msg), "disconnect", 1, true)) then
+		queueCleanReloadOnTeleport()
 		task.delay(2, function() pcall(function() TeleportService:Teleport(game.PlaceId, player) end) end)
 	end
 end)
@@ -1114,7 +1265,15 @@ local steppedConn = RunService.Stepped:Connect(function(_, dt)
 	camera = workspace.CurrentCamera
 	local char = player.Character
 	if not char then return end
-	if noclip then
+
+	if ghostGuardActive then
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum and hum.Health > 0 and hum.Health < hum.MaxHealth then
+			pcall(function() hum.Health = hum.MaxHealth end)
+		end
+	end
+
+	if noclip or invisibleActive then
 		for _, part in ipairs(char:GetDescendants()) do
 			if part:IsA("BasePart") and part.CanCollide then
 				if savedCollide[part] == nil then savedCollide[part] = true end
@@ -1122,8 +1281,20 @@ local steppedConn = RunService.Stepped:Connect(function(_, dt)
 			end
 		end
 	end
-	if invisibleActive then setInvisible(true) end
-	if bringFrontActive then updateBringFront() end
+
+	if invisibleActive then
+		local hrp = char:FindFirstChild("HumanoidRootPart")
+		if hrp then
+			if not savedSurfaceCf then savedSurfaceCf = hrp.CFrame end
+			if not ghostClone or not ghostClone.Parent then createGhostClone(char) end
+			hrp.CFrame = CFrame.new(hrp.Position.X, -140, hrp.Position.Z)
+			if ghostClone then
+				local gHrp = ghostClone:FindFirstChild("HumanoidRootPart")
+				if gHrp then gHrp.CFrame = savedSurfaceCf end
+			end
+		end
+	end
+
 	if flying then
 		local hrp = char:FindFirstChild("HumanoidRootPart")
 		local hum = char:FindFirstChildOfClass("Humanoid")
@@ -1149,6 +1320,7 @@ local steppedConn = RunService.Stepped:Connect(function(_, dt)
 			end
 		end
 	end
+
 	accum += dt
 	if accum >= 0.35 then
 		accum = 0
@@ -1185,19 +1357,22 @@ local steppedConn = RunService.Stepped:Connect(function(_, dt)
 end)
 
 local charAddedConn = player.CharacterAdded:Connect(function(newChar)
-	clearFlyForces() table.clear(savedCollide)
+	clearFlyForces()
+	table.clear(savedCollide)
+	destroyGhostClone()
 	local hum = newChar:WaitForChild("Humanoid", 5)
 	if not hum then return end
 	if flying then task.wait(0.1) enableFly(newChar) end
 	if speedActive then hum.WalkSpeed = customSpeed end
 	if jumpActive then pcall(function() hum.UseJumpPower = true hum.JumpPower = customJump end) end
-	if invisibleActive then task.wait(0.15) setInvisible(true) end
+	if invisibleActive then task.wait(0.15) setInvisibleGhostMode(true) end
 	if spectateActive then applySpectate() end
 	updateStatusAndEsp()
 end)
 
 closeBtn.MouseButton1Click:Connect(function()
 	restoreAll()
+	destroyGhostClone()
 	if steppedConn then steppedConn:Disconnect() end
 	if charAddedConn then charAddedConn:Disconnect() end
 	if errorConn then errorConn:Disconnect() end
