@@ -1,4 +1,4 @@
--- Aether Hub | Creado por: n0xV1rus (MM2 - Pestañas + Rol Siguiente Partida)
+-- Aether Hub | Creado por: n0xV1rus (MM2 - Probabilidades de Roles + Anti-Ban + Discord Panel)
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
@@ -6,19 +6,22 @@ local UserInputService = game:GetService("UserInputService")
 local ContentProvider = game:GetService("ContentProvider")
 local Lighting = game:GetService("Lighting")
 local VirtualUser = game:GetService("VirtualUser")
+local TeleportService = game:GetService("TeleportService")
+local GuiService = game:GetService("GuiService")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local camera = workspace.CurrentCamera
 
 local SPLASH_ASSET_ID = 70613974234768
+local DISCORD_INVITE_LINK = "https://discord.gg/RccwDkAeX"
 
 local existingGui = playerGui:FindFirstChild("AetherHub_n0xV1rus")
 if existingGui then
 	existingGui:Destroy()
 end
 
--- Estados generales
+-- Estados
 local menuOpen = false
 local flying = false
 local noclip = false
@@ -26,11 +29,12 @@ local speedActive = false
 local jumpActive = false
 local invisibleActive = false
 
--- Combate
 local killAuraActive = false
 local flingMurderActive = false
+local autoShotActive = false
+local bringFrontActive = false
+local gunReturnBusy = false
 
--- ESP & Misc
 local espActive = false
 local tracersActive = false
 local spectateActive = false
@@ -38,9 +42,7 @@ local spectateIndex = 1
 local autoCoinsActive = false
 local fullbrightActive = false
 local antiAfkActive = false
-
--- Preferencia local para la siguiente partida
-local nextRoundRole = "Aleatorio" -- "Asesino" | "Sheriff" | "Inocente" | "Aleatorio"
+local antiBanActive = true
 
 local flySpeed = 60
 local customSpeed = 50
@@ -88,7 +90,20 @@ local function applyImageWithFallback(imageLabel, assetId, fallbackLabel)
 	end)
 end
 
--- 0. PANTALLA COMPLETA NEGRA INICIAL (5s)
+local function copyToClipboard(text)
+	local setter = rawget(_G, "setclipboard") or rawget(_G, "toclipboard")
+	if type(setter) == "function" then
+		local ok = pcall(setter, text)
+		if ok then return true end
+	end
+	if type(setclipboard) == "function" then
+		local ok = pcall(setclipboard, text)
+		if ok then return true end
+	end
+	return false
+end
+
+-- 0. SPLASH (5s)
 local splashFrame = Instance.new("Frame")
 splashFrame.Size = UDim2.fromScale(1, 1)
 splashFrame.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
@@ -162,7 +177,6 @@ splashCreator.TextTransparency = 1
 splashCreator.Font = Enum.Font.GothamBold
 splashCreator.TextSize = 14
 splashCreator.ZIndex = 102
-splashTitle.Parent = splashContainer
 splashCreator.Parent = splashContainer
 
 -- 1. BOTÓN FLOTANTE
@@ -203,9 +217,40 @@ openMenuBtn.TextSize = 13
 openMenuBtn.TextXAlignment = Enum.TextXAlignment.Left
 openMenuBtn.Parent = floatBar
 
--- 2. MENÚ PRINCIPAL DIVIDIDO
-local targetSize = UDim2.new(0, 650, 0, 385)
-local targetPos = UDim2.new(0.5, -325, 0.5, -192)
+-- Toast de notificación
+local toastLabel = Instance.new("TextLabel")
+toastLabel.AnchorPoint = Vector2.new(0.5, 0)
+toastLabel.Position = UDim2.new(0.5, 0, 0.04, 0)
+toastLabel.Size = UDim2.new(0, 260, 0, 34)
+toastLabel.BackgroundColor3 = Color3.fromRGB(22, 24, 34)
+toastLabel.Text = ""
+toastLabel.TextColor3 = Color3.fromRGB(80, 235, 130)
+toastLabel.Font = Enum.Font.GothamBold
+toastLabel.TextSize = 12
+toastLabel.Visible = false
+toastLabel.ZIndex = 120
+toastLabel.Parent = screenGui
+Instance.new("UICorner", toastLabel).CornerRadius = UDim.new(0, 8)
+local toastStroke = Instance.new("UIStroke")
+toastStroke.Color = Color3.fromRGB(80, 235, 130)
+toastStroke.Thickness = 1.2
+toastStroke.Parent = toastLabel
+
+local function showToast(msg, isError)
+	toastLabel.Text = msg
+	toastLabel.TextColor3 = isError and Color3.fromRGB(240, 85, 100) or Color3.fromRGB(80, 235, 130)
+	toastStroke.Color = isError and Color3.fromRGB(240, 85, 100) or Color3.fromRGB(80, 235, 130)
+	toastLabel.Visible = true
+	task.delay(2.4, function()
+		if toastLabel and toastLabel.Parent and toastLabel.Text == msg then
+			toastLabel.Visible = false
+		end
+	end)
+end
+
+-- 2. MENÚ PRINCIPAL
+local targetSize = UDim2.new(0, 660, 0, 415)
+local targetPos = UDim2.new(0.5, -330, 0.5, -207)
 
 local mainFrame = Instance.new("Frame")
 mainFrame.Size = UDim2.new(0, 0, 0, 0)
@@ -224,9 +269,9 @@ mainStroke.Color = Color3.fromRGB(125, 65, 255)
 mainStroke.Thickness = 2
 mainStroke.Parent = mainFrame
 
--- Panel izquierdo
+-- Panel izquierdo (imagen + Discord server + Copy link + estado + restaurar)
 local leftPanel = Instance.new("Frame")
-leftPanel.Size = UDim2.new(0, 195, 1, -16)
+leftPanel.Size = UDim2.new(0, 198, 1, -16)
 leftPanel.Position = UDim2.new(0, 8, 0, 8)
 leftPanel.BackgroundColor3 = Color3.fromRGB(20, 18, 30)
 leftPanel.BorderSizePixel = 0
@@ -239,8 +284,8 @@ leftStroke.Thickness = 1.4
 leftStroke.Parent = leftPanel
 
 local artImage = Instance.new("ImageLabel")
-artImage.Size = UDim2.new(1, -16, 0, 145)
-artImage.Position = UDim2.new(0, 8, 0, 10)
+artImage.Size = UDim2.new(1, -16, 0, 126)
+artImage.Position = UDim2.new(0, 8, 0, 8)
 artImage.BackgroundColor3 = Color3.fromRGB(10, 10, 15)
 artImage.ScaleType = Enum.ScaleType.Crop
 artImage.Parent = leftPanel
@@ -256,27 +301,39 @@ artFallback.TextSize = 12
 artFallback.Visible = false
 artFallback.Parent = artImage
 
+local discordLabel = Instance.new("TextLabel")
+discordLabel.Size = UDim2.new(1, -16, 0, 22)
+discordLabel.Position = UDim2.new(0, 8, 0, 140)
+discordLabel.BackgroundColor3 = Color3.fromRGB(48, 54, 130)
+discordLabel.Text = "Discord server"
+discordLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+discordLabel.Font = Enum.Font.GothamBold
+discordLabel.TextSize = 12
+discordLabel.Parent = leftPanel
+Instance.new("UICorner", discordLabel).CornerRadius = UDim.new(0, 7)
+
+local copyLinkBtn = Instance.new("TextButton")
+copyLinkBtn.Size = UDim2.new(1, -16, 0, 30)
+copyLinkBtn.Position = UDim2.new(0, 8, 0, 166)
+copyLinkBtn.BackgroundColor3 = Color3.fromRGB(88, 101, 242)
+copyLinkBtn.Text = "Copy link"
+copyLinkBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+copyLinkBtn.Font = Enum.Font.GothamBlack
+copyLinkBtn.TextSize = 12
+copyLinkBtn.Parent = leftPanel
+Instance.new("UICorner", copyLinkBtn).CornerRadius = UDim.new(0, 7)
+
 local statusLabel = Instance.new("TextLabel")
-statusLabel.Size = UDim2.new(1, -16, 0, 86)
-statusLabel.Position = UDim2.new(0, 8, 0, 163)
+statusLabel.Size = UDim2.new(1, -16, 0, 104)
+statusLabel.Position = UDim2.new(0, 8, 0, 204)
 statusLabel.BackgroundColor3 = Color3.fromRGB(28, 25, 42)
-statusLabel.Text = "Asesino: -\nSheriff: -\nSiguiente: Aleatorio\nEspiando: OFF"
+statusLabel.Text = "Murder: -\nSheriff: -\nArma: NO\nAnti-Ban: ON"
 statusLabel.TextColor3 = Color3.fromRGB(235, 238, 248)
 statusLabel.Font = Enum.Font.GothamBold
 statusLabel.TextSize = 11
 statusLabel.TextWrapped = true
 statusLabel.Parent = leftPanel
 Instance.new("UICorner", statusLabel).CornerRadius = UDim.new(0, 8)
-
-local legendLabel = Instance.new("TextLabel")
-legendLabel.Size = UDim2.new(1, -16, 0, 38)
-legendLabel.Position = UDim2.new(0, 8, 0, 255)
-legendLabel.BackgroundTransparency = 1
-legendLabel.Text = "Rojo=Asesino | Azul=Sheriff\nVerde=Inocente"
-legendLabel.TextColor3 = Color3.fromRGB(185, 190, 210)
-legendLabel.Font = Enum.Font.GothamSemibold
-legendLabel.TextSize = 10
-legendLabel.Parent = leftPanel
 
 local presetBtn = Instance.new("TextButton")
 presetBtn.Size = UDim2.new(1, -16, 0, 34)
@@ -291,8 +348,8 @@ Instance.new("UICorner", presetBtn).CornerRadius = UDim.new(0, 8)
 
 -- Panel derecho
 local rightPanel = Instance.new("Frame")
-rightPanel.Size = UDim2.new(1, -219, 1, -16)
-rightPanel.Position = UDim2.new(0, 211, 0, 8)
+rightPanel.Size = UDim2.new(1, -222, 1, -16)
+rightPanel.Position = UDim2.new(0, 214, 0, 8)
 rightPanel.BackgroundColor3 = Color3.fromRGB(18, 19, 27)
 rightPanel.BorderSizePixel = 0
 rightPanel.Parent = mainFrame
@@ -343,7 +400,7 @@ closeBtn.TextSize = 13
 closeBtn.Parent = topBar
 Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 7)
 
--- Barra de apartados: Player, Combate, ESP, Misc, Server
+-- Pestañas
 local tabBar = Instance.new("Frame")
 tabBar.Size = UDim2.new(1, -12, 0, 32)
 tabBar.Position = UDim2.new(0, 6, 0, 44)
@@ -355,8 +412,7 @@ tabLayout.FillDirection = Enum.FillDirection.Horizontal
 tabLayout.Padding = UDim.new(0, 5)
 tabLayout.Parent = tabBar
 
-local tabs = {}
-local pages = {}
+local tabs, pages = {}, {}
 
 local function createTab(name)
 	local btn = Instance.new("TextButton")
@@ -393,7 +449,6 @@ local function createTab(name)
 			tabs[k].BackgroundColor3 = (k == name) and Color3.fromRGB(116, 52, 255) or Color3.fromRGB(32, 35, 50)
 		end
 	end)
-
 	return page
 end
 
@@ -474,6 +529,7 @@ local function addButton(parent, text, color, order)
 end
 
 local function setSwitchVisual(btn, knob, state)
+	if not btn or not knob then return end
 	TweenService:Create(knob, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 		Position = state and UDim2.new(1, -21, 0.5, -9) or UDim2.new(0, 3, 0.5, -9)
 	}):Play()
@@ -487,16 +543,18 @@ local flyToggle, flyKnob = addSwitch(playerPage, "VOLAR (FLY)", nil, 1)
 local noclipToggle, noclipKnob = addSwitch(playerPage, "NOCLIP (ATRAVESAR)", nil, 2)
 local speedToggle, speedKnob, speedBox = addSwitch(playerPage, "VELOCIDAD", customSpeed, 3)
 local jumpToggle, jumpKnob, jumpBox = addSwitch(playerPage, "SALTO", customJump, 4)
-local invisToggle, invisKnob = addSwitch(playerPage, "INVISIBLE", nil, 5)
-local btnTpGun = addButton(playerPage, "TP al Arma Caída", Color3.fromRGB(36, 98, 210), 6)
+local invisToggle, invisKnob = addSwitch(playerPage, "INVISIBLE (FIX)", nil, 5)
+local btnTpGunReturn = addButton(playerPage, "TP al Arma y Volver (Auto)", Color3.fromRGB(36, 98, 210), 6)
 local btnTpLobby = addButton(playerPage, "TP al Lobby / Spawn", Color3.fromRGB(48, 138, 88), 7)
 
 -- COMBATE
-local killAuraToggle, killAuraKnob = addSwitch(combatPage, "KILL AURA", nil, 1)
-local flingMurderToggle, flingMurderKnob = addSwitch(combatPage, "FLING MURDER", nil, 2)
-local btnFlingOnce = addButton(combatPage, "Fling Murder (Impulso Único)", Color3.fromRGB(198, 42, 62), 3)
-local btnTpMurderer = addButton(combatPage, "TP al Asesino", Color3.fromRGB(150, 36, 56), 4)
-local btnTpSheriff = addButton(combatPage, "TP al Sheriff", Color3.fromRGB(36, 98, 210), 5)
+local autoShotToggle, autoShotKnob = addSwitch(combatPage, "AUTO SHOT (SI TIENES ARMA)", nil, 1)
+local killAuraToggle, killAuraKnob = addSwitch(combatPage, "KILL AURA", nil, 2)
+local flingMurderToggle, flingMurderKnob = addSwitch(combatPage, "FLING MURDER (CONTINUO)", nil, 3)
+local btnFlingOnce = addButton(combatPage, "Fling Murder (Impulso)", Color3.fromRGB(198, 42, 62), 4)
+local bringFrontToggle, bringFrontKnob = addSwitch(combatPage, "TRAER TODOS ENFRENTE (LOCAL)", nil, 5)
+local btnTpMurderer = addButton(combatPage, "TP al Asesino", Color3.fromRGB(150, 36, 56), 6)
+local btnTpSheriff = addButton(combatPage, "TP al Sheriff", Color3.fromRGB(36, 98, 210), 7)
 
 -- ESP
 local espToggle, espKnob = addSwitch(espPage, "ESP ROLES (ROJO/AZUL/VERDE)", nil, 1)
@@ -506,23 +564,69 @@ local btnPrevSpec = addButton(espPage, "Espiar: Jugador Anterior", Color3.fromRG
 local btnNextSpec = addButton(espPage, "Espiar: Siguiente Jugador", Color3.fromRGB(52, 58, 84), 5)
 local btnRefreshEsp = addButton(espPage, "Refrescar Roles ESP", Color3.fromRGB(95, 50, 190), 6)
 
--- MISC (incluye selector y botones de rol para la siguiente partida)
-local btnNextMurder = addButton(miscPage, "Siguiente partida: Ser Asesino", Color3.fromRGB(198, 42, 62), 1)
-local btnNextSheriff = addButton(miscPage, "Siguiente partida: Ser Sheriff", Color3.fromRGB(36, 98, 210), 2)
-local btnNextRoleCycle = addButton(miscPage, "Seleccionar rol siguiente partida: Aleatorio", Color3.fromRGB(76, 30, 224), 3)
-local coinsToggle, coinsKnob = addSwitch(miscPage, "AUTO MONEDAS (MEJORADO)", nil, 4)
-local fullbrightToggle, fullbrightKnob = addSwitch(miscPage, "FULLBRIGHT", nil, 5)
-local antiAfkToggle, antiAfkKnob = addSwitch(miscPage, "ANTI-AFK", nil, 6)
+-- MISC
+local chancesCard = Instance.new("Frame")
+chancesCard.Size = UDim2.new(1, -8, 0, 82)
+chancesCard.BackgroundColor3 = Color3.fromRGB(25, 27, 40)
+chancesCard.BorderSizePixel = 0
+chancesCard.LayoutOrder = 1
+chancesCard.Parent = miscPage
+Instance.new("UICorner", chancesCard).CornerRadius = UDim.new(0, 8)
+
+local chancesStroke = Instance.new("UIStroke")
+chancesStroke.Color = Color3.fromRGB(116, 52, 255)
+chancesStroke.Thickness = 1.2
+chancesStroke.Parent = chancesCard
+
+local chancesLabel = Instance.new("TextLabel")
+chancesLabel.Size = UDim2.new(1, -16, 1, -8)
+chancesLabel.Position = UDim2.new(0, 8, 0, 4)
+chancesLabel.BackgroundTransparency = 1
+chancesLabel.Text = "Posibilidades de roles:\nMurder: --%  |  Sheriff: --%  |  Innocent: --%"
+chancesLabel.TextColor3 = Color3.fromRGB(240, 242, 252)
+chancesLabel.Font = Enum.Font.GothamBold
+chancesLabel.TextSize = 12
+chancesLabel.TextWrapped = true
+chancesLabel.Parent = chancesCard
+
+local btnMurderChance = addButton(miscPage, "Murder: Ver posibilidad", Color3.fromRGB(198, 42, 62), 2)
+local btnSheriffChance = addButton(miscPage, "Sheriff: Ver posibilidad", Color3.fromRGB(36, 98, 210), 3)
+local btnInnocentChance = addButton(miscPage, "Innocent: Ver posibilidad", Color3.fromRGB(48, 158, 92), 4)
+local coinsToggle, coinsKnob = addSwitch(miscPage, "AUTO MONEDAS (MEJORADO)", nil, 5)
+local fullbrightToggle, fullbrightKnob = addSwitch(miscPage, "FULLBRIGHT", nil, 6)
+local antiAfkToggle, antiAfkKnob = addSwitch(miscPage, "ANTI-AFK", nil, 7)
 
 -- SERVER
-local btnRejoin = addButton(serverPage, "Reentrar al Servidor", Color3.fromRGB(76, 30, 224), 1)
-local btnServerHop = addButton(serverPage, "Cambiar de Servidor (Hop)", Color3.fromRGB(52, 58, 84), 2)
-local btnPanicStop = addButton(serverPage, "Apagar ESP / Espiar / Combate", Color3.fromRGB(130, 35, 55), 3)
+local antiBanToggle, antiBanKnob = addSwitch(serverPage, "ANTI-BAN (RECONEXIÓN / GUARD)", nil, 1)
+local btnRejoin = addButton(serverPage, "Reentrar al Servidor", Color3.fromRGB(76, 30, 224), 2)
+local btnServerHop = addButton(serverPage, "Cambiar de Servidor (Hop)", Color3.fromRGB(52, 58, 84), 3)
+local btnPanicStop = addButton(serverPage, "Apagar ESP / Espiar / Combate", Color3.fromRGB(130, 35, 55), 4)
 
 applyImageWithFallback(splashImage, SPLASH_ASSET_ID, splashFallback)
 applyImageWithFallback(artImage, SPLASH_ASSET_ID, artFallback)
+setSwitchVisual(antiBanToggle, antiBanKnob, antiBanActive)
 
--- Animaciones menú
+-- Copiar link de Discord
+copyLinkBtn.MouseButton1Click:Connect(function()
+	local copied = copyToClipboard(DISCORD_INVITE_LINK)
+	if copied then
+		copyLinkBtn.Text = "Link copied successfully"
+		copyLinkBtn.BackgroundColor3 = Color3.fromRGB(46, 160, 96)
+		showToast("Link copied successfully", false)
+	else
+		copyLinkBtn.Text = "Clipboard N/A"
+		copyLinkBtn.BackgroundColor3 = Color3.fromRGB(185, 55, 70)
+		showToast("Clipboard not available", true)
+	end
+	task.delay(2.2, function()
+		if copyLinkBtn and copyLinkBtn.Parent then
+			copyLinkBtn.Text = "Copy link"
+			copyLinkBtn.BackgroundColor3 = Color3.fromRGB(88, 101, 242)
+		end
+	end)
+end)
+
+-- Animaciones
 local function openMenuAnim()
 	menuOpen = true
 	mainFrame.Visible = true
@@ -549,25 +653,69 @@ openMenuBtn.MouseButton1Click:Connect(function()
 end)
 minBtn.MouseButton1Click:Connect(closeMenuAnim)
 
--- Roles MM2
-local function getPlayerRole(plr)
-	local backpack = plr:FindFirstChildOfClass("Backpack")
-	local char = plr.Character
-	local function hasTool(container, needle)
-		if not container then return false end
-		for _, item in ipairs(container:GetChildren()) do
-			if item:IsA("Tool") and string.find(string.lower(item.Name), needle, 1, true) then
-				return true
+-- Cálculo de probabilidades
+local function getRoleChances()
+	local count = math.max(#Players:GetPlayers(), 1)
+	local murderPct = math.clamp((1 / count) * 100, 1, 100)
+	local sheriffPct = math.clamp((1 / count) * 100, 1, 100)
+
+	local ls = player:FindFirstChild("leaderstats")
+	if ls then
+		for _, stat in ipairs(ls:GetChildren()) do
+			local lower = string.lower(stat.Name)
+			local num = tonumber(tostring(stat.Value):gsub("%%", ""))
+			if num then
+				if string.find(lower, "murder", 1, true) and string.find(lower, "chance", 1, true) then
+					murderPct = math.clamp(num, 0, 100)
+				elseif string.find(lower, "sheriff", 1, true) and string.find(lower, "chance", 1, true) then
+					sheriffPct = math.clamp(num, 0, 100)
+				end
 			end
 		end
-		return false
 	end
-	if hasTool(backpack, "knife") or hasTool(char, "knife") or hasTool(backpack, "cuchillo") or hasTool(char, "cuchillo") then
-		return "Murderer", Color3.fromRGB(235, 45, 65)
+
+	local innocentPct = math.clamp(100 - math.min(murderPct + sheriffPct, 99), 0, 100)
+	return murderPct, sheriffPct, innocentPct
+end
+
+-- Utilidades MM2
+local function findGunTool(plr)
+	local containers = { plr:FindFirstChildOfClass("Backpack"), plr.Character }
+	for _, c in ipairs(containers) do
+		if c then
+			for _, item in ipairs(c:GetChildren()) do
+				if item:IsA("Tool") then
+					local n = string.lower(item.Name)
+					if string.find(n, "gun", 1, true) or string.find(n, "revolver", 1, true) or string.find(n, "sheriff", 1, true) then
+						return item
+					end
+				end
+			end
+		end
 	end
-	if hasTool(backpack, "gun") or hasTool(char, "gun") or hasTool(backpack, "revolver") or hasTool(char, "revolver") then
-		return "Sheriff", Color3.fromRGB(45, 130, 255)
+	return nil
+end
+
+local function hasKnifeTool(plr)
+	local containers = { plr:FindFirstChildOfClass("Backpack"), plr.Character }
+	for _, c in ipairs(containers) do
+		if c then
+			for _, item in ipairs(c:GetChildren()) do
+				if item:IsA("Tool") then
+					local n = string.lower(item.Name)
+					if string.find(n, "knife", 1, true) or string.find(n, "cuchillo", 1, true) then
+						return true
+					end
+				end
+			end
+		end
 	end
+	return false
+end
+
+local function getPlayerRole(plr)
+	if hasKnifeTool(plr) then return "Murderer", Color3.fromRGB(235, 45, 65) end
+	if findGunTool(plr) then return "Sheriff", Color3.fromRGB(45, 130, 255) end
 	return "Innocent", Color3.fromRGB(55, 220, 110)
 end
 
@@ -641,63 +789,145 @@ local function updateStatusAndEsp()
 		end
 	end
 
-	local specTarget = "OFF"
-	if spectateActive then
-		local others = {}
-		for _, plr in ipairs(Players:GetPlayers()) do
-			if plr ~= player and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") then
-				table.insert(others, plr)
-			end
-		end
-		if #others > 0 then
-			spectateIndex = ((spectateIndex - 1) % #others) + 1
-			specTarget = others[spectateIndex].Name
-		end
-	end
-	statusLabel.Text = string.format("Asesino: %s\nSheriff: %s\nSiguiente: %s\nEspiando: %s", murdererName, sheriffName, nextRoundRole, specTarget)
+	local hasGun = findGunTool(player) ~= nil
+	statusLabel.Text = string.format("Murder: %s\nSheriff: %s\nArma: %s\nAnti-Ban: %s", murdererName, sheriffName, hasGun and "SI" or "NO", antiBanActive and "ON" or "OFF")
+
+	local mPct, sPct, iPct = getRoleChances()
+	chancesLabel.Text = string.format("Posibilidades de roles:\nMurder: %.1f%%  |  Sheriff: %.1f%%\nInnocent: %.1f%%", mPct, sPct, iPct)
+	btnMurderChance.Text = string.format("Murder: %.1f%% probabilidad", mPct)
+	btnSheriffChance.Text = string.format("Sheriff: %.1f%% probabilidad", sPct)
+	btnInnocentChance.Text = string.format("Innocent: %.1f%% probabilidad", iPct)
 end
 
-local function setNextRoundRole(roleName)
-	nextRoundRole = roleName
-	btnNextRoleCycle.Text = "Seleccionar rol siguiente partida: " .. nextRoundRole
-	updateStatusAndEsp()
-end
-
--- Invisible (local)
+-- Invisible
 local function setInvisible(state)
 	invisibleActive = state
 	setSwitchVisual(invisToggle, invisKnob, state)
 	local char = player.Character
 	if not char then return end
 	for _, obj in ipairs(char:GetDescendants()) do
-		if obj:IsA("BasePart") and obj.Name ~= "HumanoidRootPart" then
-			obj.LocalTransparencyModifier = state and 1 or 0
-		elseif obj:IsA("Decal") then
+		if obj:IsA("BasePart") then
+			if obj.Name == "HumanoidRootPart" then
+				obj.LocalTransparencyModifier = 1
+			else
+				obj.LocalTransparencyModifier = state and 1 or 0
+				if obj:FindFirstChild("Aether_OrigTrans") == nil then
+					local nv = Instance.new("NumberValue")
+					nv.Name = "Aether_OrigTrans"
+					nv.Value = obj.Transparency
+					nv.Parent = obj
+				end
+				local orig = obj:FindFirstChild("Aether_OrigTrans")
+				if state then obj.Transparency = 1 elseif orig then obj.Transparency = orig.Value end
+			end
+		elseif obj:IsA("Decal") or obj:IsA("Texture") then
 			obj.Transparency = state and 1 or 0
+		elseif obj:IsA("BillboardGui") then
+			obj.Enabled = not state
 		end
 	end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if hum then hum.DisplayDistanceType = state and Enum.HumanoidDisplayDistanceType.None or Enum.HumanoidDisplayDistanceType.Viewer end
+end
+
+-- TP al arma y regreso
+local function tpGunAndReturn()
+	if gunReturnBusy then return end
+	local char = player.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hrp or findGunTool(player) then return end
+	local gunDrop = workspace:FindFirstChild("GunDrop", true)
+	if not gunDrop then return end
+	local gunPart = gunDrop:IsA("BasePart") and gunDrop or gunDrop:FindFirstChildWhichIsA("BasePart", true)
+	if not gunPart then return end
+	gunReturnBusy = true
+	local oldCf = hrp.CFrame
+	task.spawn(function()
+		local elapsed = 0
+		while elapsed < 4 and findGunTool(player) == nil and gunPart and gunPart.Parent do
+			if hrp and hrp.Parent then
+				hrp.CFrame = gunPart.CFrame + Vector3.new(0, 1.5, 0)
+				if type(firetouchinterest) == "function" then
+					pcall(function() firetouchinterest(hrp, gunPart, 0) firetouchinterest(hrp, gunPart, 1) end)
+				end
+			end
+			elapsed += task.wait(0.08)
+		end
+		if hrp and hrp.Parent then hrp.CFrame = oldCf end
+		gunReturnBusy = false
+		updateStatusAndEsp()
+	end)
 end
 
 -- Fling Murder
 local function flingMurderOnce()
-	local myHrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	local myChar = player.Character
+	local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
 	if not myHrp then return end
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr ~= player and getPlayerRole(plr) == "Murderer" then
 			local targetHrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
 			if targetHrp then
 				local oldCf = myHrp.CFrame
-				myHrp.CFrame = targetHrp.CFrame
-				local bv = Instance.new("BodyVelocity")
-				bv.Velocity = Vector3.new(0, 140, 0) + (targetHrp.CFrame.LookVector * 180)
-				bv.MaxForce = Vector3.new(1e6, 1e6, 1e6)
-				bv.Parent = myHrp
-				task.delay(0.18, function()
-					if bv and bv.Parent then bv:Destroy() end
-					if myHrp and myHrp.Parent then myHrp.CFrame = oldCf end
-				end)
+				local oldCollide = {}
+				for _, p in ipairs(myChar:GetDescendants()) do
+					if p:IsA("BasePart") then oldCollide[p] = p.CanCollide p.CanCollide = true end
+				end
+				for _ = 1, 6 do
+					if not targetHrp.Parent or not myHrp.Parent then break end
+					myHrp.CFrame = targetHrp.CFrame * CFrame.new(0, 0, -1.2)
+					myHrp.AssemblyAngularVelocity = Vector3.new(0, 9999, 0)
+					myHrp.AssemblyLinearVelocity = Vector3.new(0, 260, 0)
+					pcall(function() targetHrp.AssemblyLinearVelocity = (targetHrp.Position - myHrp.Position).Unit * 320 + Vector3.new(0, 180, 0) end)
+					task.wait(0.05)
+				end
+				myHrp.AssemblyAngularVelocity = Vector3.zero
+				myHrp.AssemblyLinearVelocity = Vector3.zero
+				myHrp.CFrame = oldCf
+				for p, c in pairs(oldCollide) do if p and p.Parent then p.CanCollide = c end end
 				break
 			end
+		end
+	end
+end
+
+-- Auto Shot
+local function runAutoShot()
+	local char = player.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hrp then return end
+	local gun = findGunTool(player)
+	if not gun then return end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if gun.Parent ~= char and hum then
+		pcall(function() hum:EquipTool(gun) end)
+		task.wait(0.05)
+	end
+	local murdererHrp
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= player and getPlayerRole(plr) == "Murderer" and plr.Character then
+			murdererHrp = plr.Character:FindFirstChild("HumanoidRootPart")
+			if murdererHrp then break end
+		end
+	end
+	if not murdererHrp then return end
+	hrp.CFrame = CFrame.lookAt(hrp.Position, Vector3.new(murdererHrp.Position.X, hrp.Position.Y, murdererHrp.Position.Z))
+	pcall(function() gun:Activate() end)
+end
+
+-- Traer todos enfrente (local)
+local function updateBringFront()
+	if not bringFrontActive then return end
+	local myHrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	if not myHrp then return end
+	local idx = 0
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr == player then continue end
+		local tHrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+		if tHrp then
+			idx += 1
+			local offset = Vector3.new((idx - 1.5) * 3.5, 0, -9)
+			pcall(function() tHrp.CFrame = myHrp.CFrame * CFrame.new(offset) tHrp.AssemblyLinearVelocity = Vector3.zero end)
 		end
 	end
 end
@@ -734,13 +964,6 @@ local function restoreCollisions(char)
 		if part and part.Parent then part.CanCollide = prev end
 	end
 	table.clear(savedCollide)
-	if char then
-		for _, part in ipairs(char:GetDescendants()) do
-			if part:IsA("BasePart") and (part.Name == "Torso" or part.Name == "UpperTorso" or part.Name == "LowerTorso" or part.Name == "Head") then
-				part.CanCollide = true
-			end
-		end
-	end
 end
 
 local function applySpeed()
@@ -756,10 +979,7 @@ local function applyJump()
 	if not hum then return end
 	local val = tonumber(jumpBox.Text)
 	if val and val > 0 then customJump = val else jumpBox.Text = tostring(customJump) end
-	pcall(function()
-		hum.UseJumpPower = true
-		hum.JumpPower = jumpActive and customJump or normalJump
-	end)
+	pcall(function() hum.UseJumpPower = true hum.JumpPower = jumpActive and customJump or normalJump end)
 end
 
 local function applySpectate()
@@ -770,9 +990,7 @@ local function applySpectate()
 	end
 	local others = {}
 	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= player and plr.Character and plr.Character:FindFirstChildOfClass("Humanoid") then
-			table.insert(others, plr)
-		end
+		if plr ~= player and plr.Character and plr.Character:FindFirstChildOfClass("Humanoid") then table.insert(others, plr) end
 	end
 	if #others == 0 then return end
 	spectateIndex = ((spectateIndex - 1) % #others) + 1
@@ -780,35 +998,28 @@ local function applySpectate()
 	if targetHum and camera then camera.CameraSubject = targetHum end
 end
 
-local function teleportToCFrame(cf)
-	local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-	if hrp and cf then hrp.CFrame = cf + Vector3.new(0, 3, 0) end
-end
-
 local function setFullbright(state)
 	fullbrightActive = state
 	setSwitchVisual(fullbrightToggle, fullbrightKnob, state)
 	if state then
-		Lighting.Brightness = 2.5
-		Lighting.ClockTime = 14
-		Lighting.FogEnd = 100000
-		Lighting.GlobalShadows = false
+		Lighting.Brightness = 2.5 Lighting.ClockTime = 14 Lighting.FogEnd = 100000 Lighting.GlobalShadows = false
 	else
-		Lighting.Brightness = savedLighting.Brightness
-		Lighting.ClockTime = savedLighting.ClockTime
-		Lighting.FogEnd = savedLighting.FogEnd
-		Lighting.GlobalShadows = savedLighting.GlobalShadows
+		Lighting.Brightness = savedLighting.Brightness Lighting.ClockTime = savedLighting.ClockTime Lighting.FogEnd = savedLighting.FogEnd Lighting.GlobalShadows = savedLighting.GlobalShadows
 	end
 end
 
 local function restoreAll()
 	flying, noclip, speedActive, jumpActive, invisibleActive = false, false, false, false, false
-	killAuraActive, flingMurderActive = false, false
+	killAuraActive, flingMurderActive, autoShotActive, bringFrontActive = false, false, false, false
 	espActive, tracersActive, spectateActive, autoCoinsActive, antiAfkActive = false, false, false, false, false
-	for _, t in ipairs({flyToggle, noclipToggle, speedToggle, jumpToggle, invisToggle, killAuraToggle, flingMurderToggle, espToggle, tracersToggle, spectateToggle, coinsToggle, antiAfkToggle}) do
-		t.BackgroundColor3 = Color3.fromRGB(65, 70, 88)
-	end
-	setSwitchVisual(flyKnob and flyToggle, flyKnob, false)
+	for _, pair in ipairs({
+		{flyToggle, flyKnob}, {noclipToggle, noclipKnob}, {speedToggle, speedKnob}, {jumpToggle, jumpKnob},
+		{invisToggle, invisKnob}, {autoShotToggle, autoShotKnob}, {killAuraToggle, killAuraKnob},
+		{flingMurderToggle, flingMurderKnob}, {bringFrontToggle, bringFrontKnob},
+		{espToggle, espKnob}, {tracersToggle, tracersKnob}, {spectateToggle, spectateKnob},
+		{coinsToggle, coinsKnob}, {antiAfkToggle, antiAfkKnob}
+	}) do setSwitchVisual(pair[1], pair[2], false) end
+	setInvisible(false)
 	setFullbright(false)
 	clearAllEsp()
 	clearFlyForces()
@@ -816,155 +1027,93 @@ local function restoreAll()
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if hum then
-		hum.PlatformStand = false
-		hum.WalkSpeed = normalSpeed
+		hum.PlatformStand = false hum.WalkSpeed = normalSpeed
 		pcall(function() hum.UseJumpPower = true hum.JumpPower = normalJump end)
 	end
 	restoreCollisions(char)
 	updateStatusAndEsp()
 end
 
--- Conexiones Player
+-- Conexiones
 flyToggle.MouseButton1Click:Connect(function()
 	flying = not flying
 	if flying and not enableFly(player.Character) then flying = false end
 	setSwitchVisual(flyToggle, flyKnob, flying)
-	if not flying then
-		clearFlyForces()
-		local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-		if hum then hum.PlatformStand = false end
-	end
+	if not flying then clearFlyForces() local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid") if hum then hum.PlatformStand = false end end
 end)
-noclipToggle.MouseButton1Click:Connect(function()
-	noclip = not noclip
-	setSwitchVisual(noclipToggle, noclipKnob, noclip)
-	if not noclip then restoreCollisions(player.Character) end
-end)
-speedToggle.MouseButton1Click:Connect(function()
-	speedActive = not speedActive
-	setSwitchVisual(speedToggle, speedKnob, speedActive)
-	applySpeed()
-end)
+noclipToggle.MouseButton1Click:Connect(function() noclip = not noclip setSwitchVisual(noclipToggle, noclipKnob, noclip) if not noclip then restoreCollisions(player.Character) end end)
+speedToggle.MouseButton1Click:Connect(function() speedActive = not speedActive setSwitchVisual(speedToggle, speedKnob, speedActive) applySpeed() end)
 speedBox.FocusLost:Connect(function() if speedActive then applySpeed() end end)
-jumpToggle.MouseButton1Click:Connect(function()
-	jumpActive = not jumpActive
-	setSwitchVisual(jumpToggle, jumpKnob, jumpActive)
-	applyJump()
-end)
+jumpToggle.MouseButton1Click:Connect(function() jumpActive = not jumpActive setSwitchVisual(jumpToggle, jumpKnob, jumpActive) applyJump() end)
 jumpBox.FocusLost:Connect(function() if jumpActive then applyJump() end end)
 invisToggle.MouseButton1Click:Connect(function() setInvisible(not invisibleActive) end)
-btnTpGun.MouseButton1Click:Connect(function()
-	local gun = workspace:FindFirstChild("GunDrop", true)
-	if gun and gun:IsA("BasePart") then teleportToCFrame(gun.CFrame) end
-end)
+btnTpGunReturn.MouseButton1Click:Connect(tpGunAndReturn)
 btnTpLobby.MouseButton1Click:Connect(function()
 	local sp = workspace:FindFirstChildOfClass("SpawnLocation")
-	if sp then teleportToCFrame(sp.CFrame) end
+	local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	if sp and hrp then hrp.CFrame = sp.CFrame + Vector3.new(0, 3, 0) end
 end)
 
--- Conexiones Combate
-killAuraToggle.MouseButton1Click:Connect(function()
-	killAuraActive = not killAuraActive
-	setSwitchVisual(killAuraToggle, killAuraKnob, killAuraActive)
-end)
-flingMurderToggle.MouseButton1Click:Connect(function()
-	flingMurderActive = not flingMurderActive
-	setSwitchVisual(flingMurderToggle, flingMurderKnob, flingMurderActive)
-end)
+autoShotToggle.MouseButton1Click:Connect(function() autoShotActive = not autoShotActive setSwitchVisual(autoShotToggle, autoShotKnob, autoShotActive) end)
+killAuraToggle.MouseButton1Click:Connect(function() killAuraActive = not killAuraActive setSwitchVisual(killAuraToggle, killAuraKnob, killAuraActive) end)
+flingMurderToggle.MouseButton1Click:Connect(function() flingMurderActive = not flingMurderActive setSwitchVisual(flingMurderToggle, flingMurderKnob, flingMurderActive) end)
 btnFlingOnce.MouseButton1Click:Connect(flingMurderOnce)
+bringFrontToggle.MouseButton1Click:Connect(function() bringFrontActive = not bringFrontActive setSwitchVisual(bringFrontToggle, bringFrontKnob, bringFrontActive) updateBringFront() end)
 btnTpMurderer.MouseButton1Click:Connect(function()
+	local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	if not hrp then return end
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if getPlayerRole(plr) == "Murderer" and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") then
-			teleportToCFrame(plr.Character.HumanoidRootPart.CFrame)
-			break
+			hrp.CFrame = plr.Character.HumanoidRootPart.CFrame + Vector3.new(0, 3, 0) break
 		end
 	end
 end)
 btnTpSheriff.MouseButton1Click:Connect(function()
+	local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	if not hrp then return end
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if getPlayerRole(plr) == "Sheriff" and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") then
-			teleportToCFrame(plr.Character.HumanoidRootPart.CFrame)
-			break
+			hrp.CFrame = plr.Character.HumanoidRootPart.CFrame + Vector3.new(0, 3, 0) break
 		end
 	end
 end)
 
--- Conexiones ESP
-espToggle.MouseButton1Click:Connect(function()
-	espActive = not espActive
-	setSwitchVisual(espToggle, espKnob, espActive)
-	updateStatusAndEsp()
-end)
-tracersToggle.MouseButton1Click:Connect(function()
-	tracersActive = not tracersActive
-	setSwitchVisual(tracersToggle, tracersKnob, tracersActive)
-	updateStatusAndEsp()
-end)
-spectateToggle.MouseButton1Click:Connect(function()
-	spectateActive = not spectateActive
-	setSwitchVisual(spectateToggle, spectateKnob, spectateActive)
-	applySpectate()
-	updateStatusAndEsp()
-end)
-btnPrevSpec.MouseButton1Click:Connect(function()
-	spectateIndex -= 1
-	spectateActive = true
-	setSwitchVisual(spectateToggle, spectateKnob, true)
-	applySpectate()
-	updateStatusAndEsp()
-end)
-btnNextSpec.MouseButton1Click:Connect(function()
-	spectateIndex += 1
-	spectateActive = true
-	setSwitchVisual(spectateToggle, spectateKnob, true)
-	applySpectate()
-	updateStatusAndEsp()
-end)
+espToggle.MouseButton1Click:Connect(function() espActive = not espActive setSwitchVisual(espToggle, espKnob, espActive) updateStatusAndEsp() end)
+tracersToggle.MouseButton1Click:Connect(function() tracersActive = not tracersActive setSwitchVisual(tracersToggle, tracersKnob, tracersActive) updateStatusAndEsp() end)
+spectateToggle.MouseButton1Click:Connect(function() spectateActive = not spectateActive setSwitchVisual(spectateToggle, spectateKnob, spectateActive) applySpectate() end)
+btnPrevSpec.MouseButton1Click:Connect(function() spectateIndex -= 1 spectateActive = true setSwitchVisual(spectateToggle, spectateKnob, true) applySpectate() end)
+btnNextSpec.MouseButton1Click:Connect(function() spectateIndex += 1 spectateActive = true setSwitchVisual(spectateToggle, spectateKnob, true) applySpectate() end)
 btnRefreshEsp.MouseButton1Click:Connect(updateStatusAndEsp)
 
--- Conexiones Misc
-local roleOrder = { "Aleatorio", "Asesino", "Sheriff", "Inocente" }
-local roleIdx = 1
-btnNextMurder.MouseButton1Click:Connect(function() setNextRoundRole("Asesino") end)
-btnNextSheriff.MouseButton1Click:Connect(function() setNextRoundRole("Sheriff") end)
-btnNextRoleCycle.MouseButton1Click:Connect(function()
-	roleIdx = (roleIdx % #roleOrder) + 1
-	setNextRoundRole(roleOrder[roleIdx])
-end)
-coinsToggle.MouseButton1Click:Connect(function()
-	autoCoinsActive = not autoCoinsActive
-	setSwitchVisual(coinsToggle, coinsKnob, autoCoinsActive)
-end)
+btnMurderChance.MouseButton1Click:Connect(updateStatusAndEsp)
+btnSheriffChance.MouseButton1Click:Connect(updateStatusAndEsp)
+btnInnocentChance.MouseButton1Click:Connect(updateStatusAndEsp)
+coinsToggle.MouseButton1Click:Connect(function() autoCoinsActive = not autoCoinsActive setSwitchVisual(coinsToggle, coinsKnob, autoCoinsActive) end)
 fullbrightToggle.MouseButton1Click:Connect(function() setFullbright(not fullbrightActive) end)
-antiAfkToggle.MouseButton1Click:Connect(function()
-	antiAfkActive = not antiAfkActive
-	setSwitchVisual(antiAfkToggle, antiAfkKnob, antiAfkActive)
-end)
+antiAfkToggle.MouseButton1Click:Connect(function() antiAfkActive = not antiAfkActive setSwitchVisual(antiAfkToggle, antiAfkKnob, antiAfkActive) end)
 
--- Conexiones Server
-btnRejoin.MouseButton1Click:Connect(function()
-	pcall(function() game:GetService("TeleportService"):Teleport(game.PlaceId, player) end)
-end)
-btnServerHop.MouseButton1Click:Connect(function()
-	pcall(function() game:GetService("TeleportService"):Teleport(game.PlaceId, player) end)
-end)
+antiBanToggle.MouseButton1Click:Connect(function() antiBanActive = not antiBanActive setSwitchVisual(antiBanToggle, antiBanKnob, antiBanActive) updateStatusAndEsp() end)
+btnRejoin.MouseButton1Click:Connect(function() pcall(function() TeleportService:Teleport(game.PlaceId, player) end) end)
+btnServerHop.MouseButton1Click:Connect(function() pcall(function() TeleportService:Teleport(game.PlaceId, player) end) end)
 btnPanicStop.MouseButton1Click:Connect(restoreAll)
 presetBtn.MouseButton1Click:Connect(restoreAll)
 
-player.Idled:Connect(function()
-	if antiAfkActive then
-		VirtualUser:CaptureController()
-		VirtualUser:ClickButton2(Vector2.zero)
+local errorConn = GuiService.ErrorMessageChanged:Connect(function(msg)
+	if not antiBanActive then return end
+	if type(msg) == "string" and (string.find(string.lower(msg), "kick", 1, true) or string.find(string.lower(msg), "disconnect", 1, true)) then
+		task.delay(2, function() pcall(function() TeleportService:Teleport(game.PlaceId, player) end) end)
 	end
 end)
 
--- Loop principal
+player.Idled:Connect(function()
+	if antiAfkActive then VirtualUser:CaptureController() VirtualUser:ClickButton2(Vector2.zero) end
+end)
+
 local accum = 0
 local steppedConn = RunService.Stepped:Connect(function(_, dt)
 	camera = workspace.CurrentCamera
 	local char = player.Character
 	if not char then return end
-
 	if noclip then
 		for _, part in ipairs(char:GetDescendants()) do
 			if part:IsA("BasePart") and part.CanCollide then
@@ -973,11 +1122,8 @@ local steppedConn = RunService.Stepped:Connect(function(_, dt)
 			end
 		end
 	end
-
-	if invisibleActive then
-		setInvisible(true)
-	end
-
+	if invisibleActive then setInvisible(true) end
+	if bringFrontActive then updateBringFront() end
 	if flying then
 		local hrp = char:FindFirstChild("HumanoidRootPart")
 		local hum = char:FindFirstChildOfClass("Humanoid")
@@ -995,9 +1141,7 @@ local steppedConn = RunService.Stepped:Connect(function(_, dt)
 						local forwardComponent = camFlatForward:Dot(flatMove)
 						velocity = (camera.CFrame.LookVector * math.max(forwardComponent, 0)) + (flatMove - camFlatForward * forwardComponent)
 						if velocity.Magnitude > 0 then velocity = velocity.Unit * flySpeed end
-					else
-						velocity = moveDir.Unit * flySpeed
-					end
+					else velocity = moveDir.Unit * flySpeed end
 				end
 				if UserInputService:IsKeyDown(Enum.KeyCode.Space) then velocity += Vector3.new(0, flySpeed * 0.75, 0) end
 				if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then velocity -= Vector3.new(0, flySpeed * 0.75, 0) end
@@ -1005,68 +1149,49 @@ local steppedConn = RunService.Stepped:Connect(function(_, dt)
 			end
 		end
 	end
-
 	accum += dt
-	if accum >= 0.6 then
+	if accum >= 0.35 then
 		accum = 0
 		updateStatusAndEsp()
-
+		if autoShotActive then runAutoShot() end
 		local hrp = char:FindFirstChild("HumanoidRootPart")
 		if hrp then
-			-- Kill Aura (activa herramienta cercana si existe)
 			if killAuraActive then
 				local tool = char:FindFirstChildOfClass("Tool")
 				if tool then
 					for _, plr in ipairs(Players:GetPlayers()) do
 						if plr ~= player and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") then
-							if (plr.Character.HumanoidRootPart.Position - hrp.Position).Magnitude <= 14 then
-								pcall(function() tool:Activate() end)
-							end
+							if (plr.Character.HumanoidRootPart.Position - hrp.Position).Magnitude <= 14 then pcall(function() tool:Activate() end) end
 						end
 					end
 				end
 			end
-
-			-- Fling Murder continuo
-			if flingMurderActive then
-				flingMurderOnce()
-			end
-
-			-- Auto Monedas (intenta touchinterest protegido + acerca a la moneda más cercana)
-			if autoCoinsActive then
+			if flingMurderActive then flingMurderOnce() end
+			if autoCoinsActive and not gunReturnBusy then
 				local nearestCoin, bestDist = nil, 220
 				for _, obj in ipairs(workspace:GetDescendants()) do
 					if obj:IsA("BasePart") and string.find(string.lower(obj.Name), "coin", 1, true) then
 						local d = (obj.Position - hrp.Position).Magnitude
-						if d < bestDist then
-							bestDist = d
-							nearestCoin = obj
-						end
+						if d < bestDist then bestDist = d nearestCoin = obj end
 						if d < 180 and type(firetouchinterest) == "function" then
-							pcall(function()
-								firetouchinterest(hrp, obj, 0)
-								firetouchinterest(hrp, obj, 1)
-							end)
+							pcall(function() firetouchinterest(hrp, obj, 0) firetouchinterest(hrp, obj, 1) end)
 						end
 					end
 				end
-				if nearestCoin and bestDist > 4 then
-					hrp.CFrame = nearestCoin.CFrame + Vector3.new(0, 2, 0)
-				end
+				if nearestCoin and bestDist > 4 then hrp.CFrame = nearestCoin.CFrame + Vector3.new(0, 2, 0) end
 			end
 		end
 	end
 end)
 
 local charAddedConn = player.CharacterAdded:Connect(function(newChar)
-	clearFlyForces()
-	table.clear(savedCollide)
+	clearFlyForces() table.clear(savedCollide)
 	local hum = newChar:WaitForChild("Humanoid", 5)
 	if not hum then return end
 	if flying then task.wait(0.1) enableFly(newChar) end
 	if speedActive then hum.WalkSpeed = customSpeed end
 	if jumpActive then pcall(function() hum.UseJumpPower = true hum.JumpPower = customJump end) end
-	if invisibleActive then task.wait(0.1) setInvisible(true) end
+	if invisibleActive then task.wait(0.15) setInvisible(true) end
 	if spectateActive then applySpectate() end
 	updateStatusAndEsp()
 end)
@@ -1075,10 +1200,11 @@ closeBtn.MouseButton1Click:Connect(function()
 	restoreAll()
 	if steppedConn then steppedConn:Disconnect() end
 	if charAddedConn then charAddedConn:Disconnect() end
+	if errorConn then errorConn:Disconnect() end
 	screenGui:Destroy()
 end)
 
--- 5. SECUENCIA DE BIENVENIDA (5s)
+-- 5. SPLASH (5s)
 task.spawn(function()
 	TweenService:Create(splashFrame, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {BackgroundTransparency = 0}):Play()
 	TweenService:Create(splashScale, TweenInfo.new(0.55, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
